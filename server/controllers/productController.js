@@ -1,236 +1,147 @@
-const { Product } = require('../models');
+const fs = require('fs');
+const path = require('path');
+const mongoose = require('mongoose');
+const { Product, Brand, Category, Supplier } = require('../models');
+const { scopeFilter } = require('../middlewares/access');
+const { asyncHandler, HttpError, escapeRegex, toNumber } = require('../utils/helpers');
 
-const addProduct = async (req, res, next) => {
-    /**
-     * This controller adds a new product 
-     * to the products collection
-     */
+const PLACEHOLDER = 'uploads/thumbnails/product-placeholder.svg';
+
+const removeUploadedFile = (req) => {
+    if (req.file) fs.unlink(req.file.path, () => {});
+};
+
+/** Make sure a referenced brand/category/supplier belongs to the same organization. */
+const ownRef = async (Model, id, orgId) => {
+    if (!id) return undefined;
+    if (!mongoose.isValidObjectId(id)) return undefined;
+    const doc = await Model.findOne({ _id: id, organizationId: orgId }).select('_id');
+    return doc ? doc._id : undefined;
+};
+
+const addProduct = asyncHandler(async (req, res) => {
+    const user = res.locals.user;
     try {
-        // find the authenticated user
-        const user = res.locals.user;
+        // Admins looking at "All departments" must say which store the stock is for
+        const departmentId = res.locals.departmentId;
+        if (!departmentId) throw new HttpError(400, 'Select a department (top bar) before adding products');
+
+        const productName = String(req.body.productName || '').trim();
+        const purchasedPrice = toNumber(req.body.purchasedPrice, { min: 0 });
+        const sellingPrice = toNumber(req.body.sellingPrice, { min: 0 });
+        const quantity = toNumber(req.body.quantity, { min: 0 });
+        if (!productName) throw new HttpError(400, 'Product name is required');
+        if (Number.isNaN(purchasedPrice) || Number.isNaN(sellingPrice)) throw new HttpError(400, 'Prices must be valid positive numbers');
+        if (Number.isNaN(quantity)) throw new HttpError(400, 'Quantity must be a valid positive number');
 
         /**
          * The referenceId is serving as Barcode storage.
-         * If it does not exit, create one from time stamp
+         * If it does not exist, create one from time stamp
          */
-        let referenceId;
-        if (req.body.referenceId) {
-            referenceId = req.body.referenceId;
-        } else {
-            // Create product reference from timestamp
-            referenceId = `PRO${(new Date()).getTime().toString()}`;
+        const referenceId = String(req.body.referenceId || '').trim() || `PRO${Date.now()}`;
+        if (await Product.exists({ organizationId: user.organizationId, departmentId, referenceId })) {
+            throw new HttpError(409, 'A product with this barcode already exists in this department');
         }
 
-        const productName = req.body.productName;
-        const description = req.body.description;
-        const brandId = req.body.brandId;
-        const categoryId = req.body.categoryId;
-        const subCategoryId = req.body.subCategoryId;
-        const purchasedPrice = req.body.purchasedPrice;
-        const sellingPrice = req.body.sellingPrice;
-        const quantity = req.body.quantity;
-        const unitOfMeasurement = req.body.unitOfMeasurement;
-        const status = req.body.status;
-        const supplierId = req.body.supplierId;
-        const organizationId = user.organizationId;
-        // check if the user uploaded an image
-        let thumbnailPath;
-        if (req.file) {
-            thumbnailPath = req.file.path;
-        } else {
-            // add a default image if no image was uploaded
-            thumbnailPath = 'uploads/thumbnails/product-placeholder.svg';
-        }
-
-        // create a new Product object
-        await Product.create({
+        const product = await Product.create({
             referenceId,
             productName,
-            description,
-            brandId,
-            categoryId,
-            subCategoryId,
+            description: req.body.description,
+            brandId: await ownRef(Brand, req.body.brandId, user.organizationId),
+            categoryId: await ownRef(Category, req.body.categoryId, user.organizationId),
+            supplierId: await ownRef(Supplier, req.body.supplierId, user.organizationId),
             purchasedPrice,
             sellingPrice,
             quantity,
-            unitOfMeasurement,
-            status,
-            supplierId,
-            organizationId,
-            thumbnailPath
-        });
-
-        res.status(201).json({
-            message: 'Product added successflly',
-            error: false
-        })
-
-    } catch (err) {
-        console.log(err);
-        return res.json({
-            message: 'An error occured',
-            error: true
-        })
-    }
-}
-
-const getProducts = async (req, res, next) => {
-    /**
-     * This controller returns all the product 
-     * the products collection
-     */
-
-    const searchString = req.query.query;
-
-    try {
-        // find the authenticated user
-        const user = res.locals.user;
-        // get products
-        let product = await Product.find({
+            unitOfMeasurement: req.body.unitOfMeasurement,
+            status: req.body.status,
             organizationId: user.organizationId,
-            productName: { $regex: '.*' + searchString + '.*', $options: 'i' },
-        })
-            .populate('brandId')
-            .populate('categoryId')
-            .sort({ productName: 1 });
-        res.json({
-            data: product,
-            error: false
-        })
-
-    } catch (err) {
-        console.log(err);
-        return res.json({
-            message: 'An error occured',
-            error: true
-        })
-    }
-}
-
-const getOneProductByReference = async (req, res) => {
-    /**
-     * This controller returns a single based 
-     * on the provided refereceId or barcode
-     */
-    const referenceId = req.query.referenceId;
-    try {
-        // find the authenticated user
-        const user = res.locals.user;
-        // get products
-        let product = await Product.findOne({
-            organizationId: user.organizationId,
-            referenceId: referenceId
-        });
-        res.json({
-            data: product,
-            error: false
-        })
-
-    } catch (err) {
-        console.log(err);
-        return res.json({
-            message: 'An error occured',
-            error: true
-        })
-    }
-}
-
-const searchProduct = async (req, res, next) => {
-    /**
-     * This controller returns the searched product 
-     * the products collection
-     */
-
-    const searchString = req.query.query;
-
-    try {
-        // find the authenticated user
-        const user = res.locals.user;
-        // get products
-        let product = await Product.find({
-            organizationId: user.organizationId,
-            productName: { $regex: '.*' + searchString + '.*', $options: 'i' },
-            quantity: { $gt: 0 }
-        });
-        res.json({
-            data: product,
-            error: false
-        })
-
-    } catch (err) {
-        console.log(err);
-        return res.json({
-            message: 'An error occured',
-            error: true
-        })
-    }
-}
-
-const updateProduct = async (req, res, next) => {
-    /**
-     * This controller updates the a product category, brand, quantity, sellingPrice
-     */
-
-    try {
-        const productId = req.body.productId;
-        const productName = req.body.productName;
-        const purchasedPrice = req.body.purchasedPrice;
-        const quantity = req.body.quantity;
-        const sellingPrice = req.body.sellingPrice;
-        // find the authenticated user
-        const user = res.locals.user;
-
-        let product = await Product.findOne({
-            _id: productId,
-            organizationId: user.organizationId
-        });
-        // update
-        product.productName = productName;
-        product.purchasedPrice = purchasedPrice;
-        product.quantity = quantity;
-        product.sellingPrice = sellingPrice;
-        product.save();
-
-        res.json({
-            data: product,
-            error: false
-        })
-
-    } catch (err) {
-        console.log(err);
-        return res.json({
-            message: 'An error occured',
-            error: true
-        })
-    }
-}
-
-const deleteProduct = async (req, res, next) => {
-    /**
-     * This controller delete a product
-     */
-    try {
-        const productId = req.body.productId;
-        // find the authenticated user
-        const user = res.locals.user;
-
-        let product = await Product.findOneAndDelete({
-            _id: productId,
-            organizationId: user.organizationId
+            departmentId,
+            // Store a URL-style path (forward slashes) regardless of OS
+            thumbnailPath: req.file ? `uploads/thumbnails/${req.file.filename}` : PLACEHOLDER
         });
 
-        return res.json({
-            data: product,
-            error: false
-        })
+        res.status(201).json({ message: 'Product added successfully', data: product, error: false });
     } catch (err) {
-        console.log(err);
-        return res.json({
-            message: 'An error occured',
-            error: true
-        })
+        removeUploadedFile(req);
+        throw err;
     }
-}
+});
+
+const getProducts = asyncHandler(async (req, res) => {
+    const filter = scopeFilter(res);
+    if (req.query.query) {
+        const q = escapeRegex(req.query.query);
+        filter.$or = [
+            { productName: { $regex: q, $options: 'i' } },
+            { referenceId: { $regex: q, $options: 'i' } }
+        ];
+    }
+    const products = await Product.find(filter)
+        .populate('brandId')
+        .populate('categoryId')
+        .populate('departmentId', 'name')
+        .sort({ productName: 1 });
+    res.json({ data: products, error: false });
+});
+
+/** Find one product in the current department by barcode/reference. */
+const getOneProductByReference = asyncHandler(async (req, res) => {
+    const referenceId = String(req.query.referenceId || '').trim();
+    if (!referenceId) return res.json({ data: null, error: false });
+    const product = await Product.findOne(scopeFilter(res, { referenceId }));
+    res.json({ data: product, error: false });
+});
+
+/** Products in stock matching the search (used by the POS). */
+const searchProduct = asyncHandler(async (req, res) => {
+    const q = escapeRegex(req.query.query || '');
+    const products = await Product.find(scopeFilter(res, {
+        $or: [
+            { productName: { $regex: q, $options: 'i' } },
+            { referenceId: { $regex: q, $options: 'i' } }
+        ],
+        quantity: { $gt: 0 }
+    }))
+        .sort({ productName: 1 })
+        .limit(20);
+    res.json({ data: products, error: false });
+});
+
+const updateProduct = asyncHandler(async (req, res) => {
+    const productId = req.body.productId;
+    if (!mongoose.isValidObjectId(productId)) throw new HttpError(400, 'Invalid product');
+    const product = await Product.findOne(scopeFilter(res, { _id: productId }));
+    if (!product) throw new HttpError(404, 'Product not found');
+
+    if (req.body.productName !== undefined) {
+        const name = String(req.body.productName).trim();
+        if (!name) throw new HttpError(400, 'Product name is required');
+        product.productName = name;
+    }
+    for (const field of ['purchasedPrice', 'sellingPrice', 'quantity']) {
+        if (req.body[field] !== undefined) {
+            const value = toNumber(req.body[field], { min: 0 });
+            if (Number.isNaN(value)) throw new HttpError(400, `${field} must be a valid positive number`);
+            product[field] = value;
+        }
+    }
+    await product.save();
+    res.json({ data: product, error: false });
+});
+
+const deleteProduct = asyncHandler(async (req, res) => {
+    const productId = req.body.productId;
+    if (!mongoose.isValidObjectId(productId)) throw new HttpError(400, 'Invalid product');
+    const product = await Product.findOneAndDelete(scopeFilter(res, { _id: productId }));
+    if (!product) throw new HttpError(404, 'Product not found');
+    // Remove the uploaded image (never the shared placeholder)
+    if (product.thumbnailPath && product.thumbnailPath !== PLACEHOLDER) {
+        const file = path.join(__dirname, '..', product.thumbnailPath);
+        if (file.startsWith(path.join(__dirname, '..', 'uploads'))) fs.unlink(file, () => {});
+    }
+    res.json({ data: product, error: false });
+});
 
 module.exports = {
     addProduct,

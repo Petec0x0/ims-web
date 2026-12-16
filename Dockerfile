@@ -1,24 +1,24 @@
 # Stage 1: Build Backend
-FROM node:18 as backend-builder
+FROM node:22 AS backend-builder
 
 WORKDIR /usr/src/app
 
 COPY server/package*.json ./
-RUN npm install
+RUN npm ci --omit=dev
 COPY server/ .
 
 # Stage 2: Build Frontend
-FROM node:18 as frontend-builder
+FROM node:22 AS frontend-builder
 
 WORKDIR /usr/src/app
 
 COPY client/package*.json ./
-RUN npm install
+RUN npm ci
 COPY client/ .
 RUN npm run build
 
 # Stage 3: Combine Backend and Frontend
-FROM node:18
+FROM node:22-slim
 
 WORKDIR /usr/src/app
 
@@ -26,9 +26,8 @@ WORKDIR /usr/src/app
 COPY --from=backend-builder /usr/src/app /usr/src/app/backend
 COPY --from=frontend-builder /usr/src/app/build /usr/src/app/backend/client/build
 
-# Install backend dependencies
 WORKDIR /usr/src/app/backend
-RUN npm install --only=production
+ENV NODE_ENV=production
 
 # Expose ports
 EXPOSE 5000

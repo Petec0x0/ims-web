@@ -3,16 +3,25 @@ services:
     build: .
     ports:
       - "5000:5000"
-      - "3000:3000"
     depends_on:
       - mongo
     secrets:
       - db_host
       - jwt_secret
+    volumes:
+      # keep uploaded product images when the container is rebuilt
+      - uploads:/usr/src/app/backend/uploads
+    restart: unless-stopped
   mongo:
-    image: mongo:6
-    ports:
-      - "27017:27017"
+    image: mongo:7
+    # not published to the host/network: only the app container can reach it
+    volumes:
+      - mongo_data:/data/db
+    restart: unless-stopped
+
+volumes:
+  mongo_data:
+  uploads:
 
 secrets:
   db_host:

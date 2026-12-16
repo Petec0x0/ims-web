@@ -1,117 +1,123 @@
-const { Order, Sales, Product } = require('../models');
+const mongoose = require('mongoose');
+const { Order, Sales, Product, Customer } = require('../models');
+const { scopeFilter } = require('../middlewares/access');
+const { asyncHandler, HttpError, toNumber, money } = require('../utils/helpers');
 
-const addSales = async (req, res, next) => {
-    /**
-     * This controller creates and adds new Order
-     *  and the associated sales to thier respective 
-     * collections
-     */
+/**
+ * Records a sale. Prices and totals are always computed on the server from
+ * the product records, so a modified client cannot change what is charged,
+ * and stock is decremented atomically so it can never go below zero.
+ */
+const addSales = asyncHandler(async (req, res) => {
+    const user = res.locals.user;
+    const departmentId = res.locals.departmentId;
+    if (!departmentId) throw new HttpError(400, 'Select a department (top bar) before selling');
+
+    const items = Array.isArray(req.body.sales) ? req.body.sales : [];
+    if (!items.length) throw new HttpError(400, 'The cart is empty');
+
+    // Merge duplicate lines and validate quantities
+    const wanted = new Map();
+    for (const item of items) {
+        if (!mongoose.isValidObjectId(item.productId)) throw new HttpError(400, 'Invalid product in cart');
+        const quantity = toNumber(item.quantity, { min: 1, integer: true });
+        if (Number.isNaN(quantity)) throw new HttpError(400, 'Quantities must be whole numbers of at least 1');
+        const key = String(item.productId);
+        wanted.set(key, (wanted.get(key) || 0) + quantity);
+    }
+
+    const products = await Product.find(scopeFilter(res, { _id: { $in: [...wanted.keys()] } }));
+    if (products.length !== wanted.size) throw new HttpError(400, 'Some products in the cart are not available in this department');
+
+    // Take the stock, rolling back what was taken if any item runs out
+    const taken = [];
+    for (const product of products) {
+        const quantity = wanted.get(String(product._id));
+        const updated = await Product.findOneAndUpdate(
+            { _id: product._id, quantity: { $gte: quantity } },
+            { $inc: { quantity: -quantity } }
+        );
+        if (!updated) {
+            await Promise.all(taken.map(({ id, quantity: q }) => Product.updateOne({ _id: id }, { $inc: { quantity: q } })));
+            throw new HttpError(409, `Not enough stock for "${product.productName}" (only ${product.quantity} left)`);
+        }
+        taken.push({ id: product._id, quantity });
+    }
+
     try {
-        // find the authenticated user
-        const user = res.locals.user;
-        // get the request body
-        const referenceId = req.body.referenceId;
-        const salesPersonId = user._id;
-        const customerId = req.body.customerId;
-        const grandTotal = req.body.grandTotal;
-        const sales = req.body.sales;
+        const lines = products.map((product) => {
+            const quantity = wanted.get(String(product._id));
+            const unitPrice = product.sellingPrice || 0;
+            return { product, quantity, unitPrice, subTotal: money(unitPrice * quantity) };
+        });
+        const grandTotal = money(lines.reduce((sum, l) => sum + l.subTotal, 0));
+        const amountPaid = toNumber(req.body.amountPaid, { min: 0 });
 
-        // create a new Order object
+        let customerId;
+        if (req.body.customerId && mongoose.isValidObjectId(req.body.customerId)) {
+            const customer = await Customer.findOne({ _id: req.body.customerId, organizationId: user.organizationId });
+            if (customer) customerId = customer._id;
+        }
+
+        const referenceId = `ORD${Date.now()}${Math.floor(Math.random() * 1000).toString().padStart(3, '0')}`;
         const order = await Order.create({
             referenceId,
-            salesPersonId,
+            salesPersonId: user._id,
             customerId,
-            grandTotal
-        });
-
-        /**
-         * Iterate through the sales array and 
-         * add each sales object to the database
-         */
-        const orderItemList = [];
-        sales.map(async (item) => {
-            const orderItem = await Sales.create({
-                referenceId: item.referenceId,
-                orderId: order._id,
-                productId: item.productId,
-                quantity: item.quantity,
-                subTotal: item.subTotal,
-                organizationId: user.organizationId
-            });
-
-            /**
-             * Subtract the number of the purchased product
-             * from the product collection
-             */
-            let pur_product = await Product.findOne({ _id: item.productId });
-            pur_product.quantity = (pur_product.quantity) - item.quantity;
-            pur_product.save();
-
-            orderItemList.push(orderItem);
-            // update order at the end of the iteration
-            if ((orderItemList.length) === (sales.length)) {
-                // add item to order as reference
-                await order.sales.push(...orderItemList);
-                await order.save();
-            }
-        });
-
-
-        res.status(201).json({
-            message: 'Sales recorded successflly',
-            data: order,
-            error: false
-        })
-
-    } catch (err) {
-        console.log(err);
-        return res.json({
-            message: 'An error occured',
-            error: true
-        })
-    }
-}
-
-const getSales = async (req, res, next) => {
-    /**
-     * This controller returns all the sales 
-     * in the sales collection
-     */
-    const startDate = req.query.startDate;
-    const endDate = req.query.endDate;
-
-    try {
-        // find the authenticated user
-        const user = res.locals.user;
-        // get sales
-        let sales = await Order.find({
+            grandTotal,
+            amountPaid: Number.isNaN(amountPaid) ? 0 : money(amountPaid),
             organizationId: user.organizationId,
-            createdAt: {
-                "$gte": new Date(startDate),
-                "$lt": new Date(endDate)
-            }
-        })
-            .populate({
-                path: 'sales',
-                populate: {
-                    path: 'productId'
-                }
-            })
-            .sort({ createdAt: -1 });
+            departmentId
+        });
 
-        res.json({
-            data: sales,
-            error: false
-        })
+        const salesDocs = await Sales.insertMany(lines.map((l, i) => ({
+            referenceId: `${referenceId}-${i + 1}`,
+            orderId: order._id,
+            productId: l.product._id,
+            productName: l.product.productName,
+            quantity: l.quantity,
+            unitPrice: l.unitPrice,
+            subTotal: l.subTotal,
+            organizationId: user.organizationId,
+            departmentId
+        })));
+        order.sales = salesDocs.map((s) => s._id);
+        await order.save();
 
+        res.status(201).json({ message: 'Sale recorded successfully', data: order, error: false });
     } catch (err) {
-        console.log(err);
-        return res.json({
-            message: 'An error occured',
-            error: true
-        })
+        // Give the stock back if the order could not be written
+        await Promise.all(taken.map(({ id, quantity }) => Product.updateOne({ _id: id }, { $inc: { quantity } })));
+        throw err;
     }
-}
+});
 
+const populateOrder = (query) => query
+    .populate({ path: 'sales', populate: { path: 'productId' } })
+    .populate('salesPersonId', 'username')
+    .populate('departmentId', 'name address phone');
 
-module.exports = { addSales, getSales };
+const getSales = asyncHandler(async (req, res) => {
+    const startDate = new Date(req.query.startDate);
+    const endDate = new Date(req.query.endDate);
+    if (Number.isNaN(startDate.getTime()) || Number.isNaN(endDate.getTime())) {
+        throw new HttpError(400, 'Please choose a valid date range');
+    }
+    // Make the end date inclusive (whole day)
+    endDate.setDate(endDate.getDate() + 1);
+
+    const orders = await populateOrder(Order.find(scopeFilter(res, {
+        createdAt: { $gte: startDate, $lt: endDate }
+    }))).sort({ createdAt: -1 });
+
+    res.json({ data: orders, error: false });
+});
+
+/** One order by its reference, for printing/reprinting the receipt. */
+const getOrder = asyncHandler(async (req, res) => {
+    const order = await populateOrder(Order.findOne(scopeFilter(res, { referenceId: req.params.reference })));
+    if (!order) throw new HttpError(404, 'Receipt not found');
+    res.json({ data: order, error: false });
+});
+
+module.exports = { addSales, getSales, getOrder };

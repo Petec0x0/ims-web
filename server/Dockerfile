@@ -1,5 +1,5 @@
 # Use a Node.js 18 base image
-FROM node:18
+FROM node:22
 
 # Set the working directory
 WORKDIR /usr/src/app
@@ -13,10 +13,7 @@ RUN npm install
 # Copy the rest of the backend code
 COPY . .
 
-# Set environment variables
-ENV DB_HOST /run/secrets/db_host
-ENV JWT_SECRET /run/secrets/jwt_secret
-
+# DB_HOST and JWT_SECRET are read from Docker secrets (/run/secrets/*) or env vars
 # Expose the port the app runs on
 EXPOSE 5000
 

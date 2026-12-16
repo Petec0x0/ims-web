@@ -1,10 +1,13 @@
 import React, { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import waitingIllustration from 'images/waiting-for-customer.svg';
+import { useSession } from 'context/SessionContext';
 
 const Sales = () => {
   const baseUrl = `${window.location.origin}`;
   let navigate = useNavigate();
+  const { money, isAdmin, departmentId } = useSession();
+  const showDepartment = isAdmin && departmentId === 'all';
 
   // eslint-disable-next-line no-extend-native  
   Date.prototype.yyyymmdd = function () {
@@ -18,7 +21,7 @@ const Sales = () => {
   };
 
   const [startDate, setStartDate] = useState(`${new Date(new Date().setDate(new Date().getDate() - 5)).yyyymmdd()}`);
-  const [endDate, setEndDate] = useState(`${new Date(new Date().setDate(new Date().getDate() + 1)).yyyymmdd()}`);
+  const [endDate, setEndDate] = useState(`${new Date().yyyymmdd()}`);
 
   const [orderDetails, setOrderDetails] = useState({});
   const [isOrderDetailsOpen, setIsOrderDetailsOpen] = useState(false);
@@ -69,6 +72,7 @@ const Sales = () => {
   useEffect(() => {
     // send a get request to the server to fetch ORDERS
     (async () => {
+      if (!startDate || !endDate) return;
       const rawResponse = await fetch(`/api/sales?startDate=${startDate}&endDate=${endDate}`, {
         method: 'GET',
         headers: {
@@ -125,6 +129,8 @@ const Sales = () => {
               <tr className="text-xs font-semibold tracking-wide text-left text-gray-500 uppercase border-b bg-gray-50 ">
                 <th className="px-4 py-3">#</th>
                 <th className="px-4 py-3">Reference</th>
+                {showDepartment && <th className="px-4 py-3">Department</th>}
+                <th className="px-4 py-3">Cashier</th>
                 <th className="px-4 py-3">Total Payment</th>
                 {/* <th className="px-4 py-3">Payment Status</th> */}
                 <th className="px-4 py-3">Date</th>
@@ -146,8 +152,10 @@ const Sales = () => {
                             </div>
                           </div>
                         </td>
+                        {showDepartment && <td className="px-4 py-3 text-sm">{order.departmentId ? order.departmentId.name : '—'}</td>}
+                        <td className="px-4 py-3 text-sm">{order.salesPersonId ? order.salesPersonId.username : '—'}</td>
                         <td className="px-4 py-3 text-sm">
-                          ₦{order.grandTotal}
+                          {money(order.grandTotal)}
                         </td>
                         {/* <td className="px-4 py-3 text-xs">
                           {
@@ -218,22 +226,22 @@ const Sales = () => {
                           return (
                             <span key={index} className="cursor-pointer bg-white hover:bg-gray-100 flex flex-col sm:flex-row justify-between items-center gap-5 w-full p-2" href="/#">
                               <div className="border rounded-lg h-[40px] w-[40px] min-w-[40px] overflow-hidden">
-                                <img className="w-full h-full object-cover" src={`${baseUrl}/${(item.productId) ? item.productId.thumbnailPath : '[Deleted]'}`} alt="product" />
+                                <img className="w-full h-full object-cover" src={`${baseUrl}/${(item.productId) ? item.productId.thumbnailPath : 'uploads/thumbnails/product-placeholder.svg'}`} alt="product" />
                               </div>
                               <div className="flex flex-col w-full">
-                                <h6 className="font-semibold text-lg clamp-2 break-all">{(item.productId) ? item.productId.productName : '[Deleted]'}</h6>
+                                <h6 className="font-semibold text-lg clamp-2 break-all">{item.productName || ((item.productId) ? item.productId.productName : '[Deleted]')}</h6>
                                 <div className="flex gap-2">
                                   <div className="flex gap-1 leading-7 text-gray-400">
                                     <span>{item.quantity}</span>
                                     <span>X</span>
                                   </div>
                                   <div className="flex items-center">
-                                    <span className="font-bold text-primary">₦{(item.productId) ? item.productId.sellingPrice : '[Deleted]'}</span>
+                                    <span className="font-bold text-primary">{money(item.unitPrice !== undefined ? item.unitPrice : item.subTotal / item.quantity)}</span>
                                   </div>
                                 </div>
                                 <div className="flex items-center gap-2 text-sm">
                                   <span className="font-bold">Total:</span>
-                                  <span>₦{item.subTotal}</span>
+                                  <span>{money(item.subTotal)}</span>
                                 </div>
                               </div>
                             </span>
@@ -247,27 +255,30 @@ const Sales = () => {
                     <div className="flex flex-wrap justify-between items-center py-1">
                       <span>Subtotal:</span>
                       <span>
-                        ₦{
+                        {money(
                           orderDetails.sales.reduce((prev, item) => (
                             prev + (item.subTotal)
                           ), 0)
-                        }
-                      </span>
-                    </div>
-                    <div className="flex flex-wrap justify-between items-center py-1">
-                      <span>Discount:</span>
-                      <span>
-                        ₦0
+                        )}
                       </span>
                     </div>
                     <div className="flex flex-wrap justify-between items-center font-bold py-1">
                       <span>Total Cost:</span>
-                      <span>₦{orderDetails.grandTotal}</span>
+                      <span>{money(orderDetails.grandTotal)}</span>
+                    </div>
+                    <div className="flex flex-wrap justify-between items-center py-1 text-sm text-gray-600">
+                      <span>Amount paid:</span>
+                      <span>{money(orderDetails.amountPaid || 0)}</span>
                     </div>
                   </div>
-                  <button onClick={() => toggleOrderDetails(orderDetails)} className="btn-close-modal btn-effect w-max ml-auto bg-primary text-white uppercase font-bold rounded-lg p-2 px-3" href="/#">
+                  <div className="flex justify-end gap-2">
+                  <button type="button" onClick={() => window.open(`${baseUrl}/invoice/${encodeURIComponent(orderDetails.referenceId)}`, '', 'width=420,height=800,scrollbars=1')} className="border border-teal-600 text-teal-700 uppercase font-bold rounded-lg p-2 px-3">
+                    Reprint receipt
+                  </button>
+                  <button onClick={() => toggleOrderDetails(orderDetails)} className="btn-close-modal btn-effect w-max bg-primary text-white uppercase font-bold rounded-lg p-2 px-3" href="/#">
                     <span className="text-center">Close</span>
                   </button>
+                  </div>
                 </div>
               </div>
             </div>

@@ -1,0 +1,9 @@
+**/node_modules
+node/
+mongodb/
+db_data/
+logs/
+server/client/
+server/.env
+*.exe
+.git

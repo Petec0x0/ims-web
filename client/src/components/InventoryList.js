@@ -3,10 +3,13 @@ import { useNavigate } from 'react-router-dom';
 import ProgressBar from './ProgressBar';
 import waitingIllustration from 'images/waiting-for-customer.svg';
 import InventoryEditModal from './InventoryEditModal';
+import { useSession } from 'context/SessionContext';
 
 const InventoryList = () => {
     const baseUrl = `${window.location.origin}`;
     let navigate = useNavigate();
+    const { money, isAdmin, departmentId } = useSession();
+    const showDepartment = isAdmin && departmentId === 'all';
     const [itemDetails, setItemDetails] = useState({});
     const [isEditModalOpen, setIsEditModalOpen] = useState(false);
 
@@ -76,7 +79,7 @@ const InventoryList = () => {
     useEffect(() => {
         // send a get request to the server to fetch products
         (async () => {
-            const rawResponse = await fetch(`/api/products?query=${query}`, {
+            const rawResponse = await fetch(`/api/products?query=${encodeURIComponent(query)}`, {
                 method: 'GET',
             });
             const content = await rawResponse.json();
@@ -110,12 +113,13 @@ const InventoryList = () => {
                         <path strokeLinecap="round" strokeLinejoin="round" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" />
                     </svg>
                 </div>
-                <input onChange={handleSearchItem} type="text" className="w-full bg-white rounded-full py-[14px] pl-4 outline-none" />
+                <input onChange={handleSearchItem} type="search" placeholder="Search by name or barcode" aria-label="Search products" className="w-full bg-white rounded-full py-[14px] pl-4 outline-none" />
             </div>
             <table className="min-w-max w-full table-auto">
                 <thead>
                     <tr className="bg-gray-200 text-gray-600 uppercase text-sm leading-normal">
                         <th className="py-3 px-6 text-left">Name</th>
+                        {showDepartment && <th className="py-3 px-6 text-left">Department</th>}
                         <th className="py-3 px-6 text-left">Category</th>
                         <th className="py-3 px-6 text-center">Brand</th>
                         <th className="py-3 px-6 text-center">Instock</th>
@@ -147,23 +151,24 @@ const InventoryList = () => {
                                                     <span>{product.productName}</span>
                                                 </div>
                                             </td>
+                                            {showDepartment && <td className="py-3 px-6 text-left">{product.departmentId ? product.departmentId.name : '—'}</td>}
                                             <td className="py-3 px-6 text-left">
-                                                <span>{(product.categoryId) ? product.categoryId.categoryName : '[Deleted]'}</span>
+                                                <span>{(product.categoryId) ? product.categoryId.categoryName : '—'}</span>
                                             </td>
                                             <td className="py-3 px-6 text-center">
-                                                <span>{(product.brandId) ? product.brandId.brandName : '[Deleted]'}</span>
+                                                <span>{(product.brandId) ? product.brandId.brandName : '—'}</span>
                                             </td>
                                             <td className="py-3 px-6 text-center">
                                                 <span>{product.quantity}</span>
                                             </td>
                                             <td className="py-3 px-6 text-center">
-                                                <span>NGN {product.sellingPrice}</span>
+                                                <span>{money(product.sellingPrice)}</span>
                                             </td>
                                             <td className="py-3 px-6 text-center">
                                                 {
                                                     (product.quantity <= 0) ? (
                                                         <span className="bg-red-200 text-red-600 py-1 px-3 rounded-full text-xs">Out of stock</span>
-                                                    ) : (product.quantity <= 5) ? (
+                                                    ) : (product.quantity < 5) ? (
                                                         <span className="bg-yellow-200 text-yellow-600 py-1 px-3 rounded-full text-xs">{product.status}</span>
                                                     ) : (
                                                         <span className="bg-green-200 text-green-600 py-1 px-3 rounded-full text-xs">{product.status}</span>

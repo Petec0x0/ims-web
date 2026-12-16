@@ -23,8 +23,23 @@ const salesSchema = new mongoose.Schema(
             required: true
         },
 
+        // Price at the moment of the sale, so later price changes
+        // do not rewrite history
+        unitPrice: {
+            type: Number
+        },
+
+        productName: {
+            type: String
+        },
+
         subTotal: {
             type: Number
+        },
+
+        departmentId: {
+            type: mongoose.Schema.Types.ObjectId,
+            ref: 'Department'
         },
 
         organizationId: {

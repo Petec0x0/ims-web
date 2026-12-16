@@ -1,57 +1,35 @@
 const { Order, Product } = require('../models');
+const { scopeFilter } = require('../middlewares/access');
+const { asyncHandler } = require('../utils/helpers');
 
-const getStats = async (req, res, next) => {
-    // find the authenticated user
-    const user = res.locals.user;
+const LOW_STOCK_LIMIT = 5;
 
-    try {
-        const totalProduct = await Product.count({
-            organizationId: user.organizationId,
-        });
+const getStats = asyncHandler(async (req, res) => {
+    const monthStart = new Date();
+    monthStart.setDate(1);
+    monthStart.setHours(0, 0, 0, 0);
 
-        const lowStockProduct = await Product.count({
-            organizationId: user.organizationId,
-            quantity: {
-                "$gte": 0,
-                "$lt": 5
-            }
-        });
-        const outOfStockProduct = await Product.count({
-            organizationId: user.organizationId,
-            quantity: {
-                "$lt": 1
-            }
-        });
+    const [totalProduct, lowStockProduct, outOfStockProduct, monthSales] = await Promise.all([
+        Product.countDocuments(scopeFilter(res)),
+        // Low stock = still available but running out (out of stock is counted separately)
+        Product.countDocuments(scopeFilter(res, { quantity: { $gt: 0, $lt: LOW_STOCK_LIMIT } })),
+        Product.countDocuments(scopeFilter(res, { quantity: { $lt: 1 } })),
+        Order.aggregate([
+            { $match: scopeFilter(res, { createdAt: { $gte: monthStart } }) },
+            { $group: { _id: null, total: { $sum: '$grandTotal' }, count: { $sum: 1 } } }
+        ])
+    ]);
 
-        const startDate = new Date();
-        const endDate = new Date();
-        console.log(startDate);
-        const saleThisMonth = await Order.find({
-            organizationId: user.organizationId,
-            createdAt: {
-                "$gte": new Date(startDate.getFullYear(), startDate.getMonth()),
-                "$lt": new Date(endDate)
-            }
-        });
-
-        res.json({
-            data: {
-                totalProduct,
-                lowStockProduct,
-                outOfStockProduct,
-                saleThisMonth: saleThisMonth.reduce((prev, item) => (
-                    prev + (item.grandTotal)
-                ), 0)
-            },
-            error: false
-        })
-    } catch (err) {
-        console.log(err);
-        return res.json({
-            message: 'An error occured',
-            error: true
-        })
-    }
-}
+    res.json({
+        data: {
+            totalProduct,
+            lowStockProduct,
+            outOfStockProduct,
+            saleThisMonth: monthSales.length ? monthSales[0].total : 0,
+            ordersThisMonth: monthSales.length ? monthSales[0].count : 0
+        },
+        error: false
+    });
+});
 
 module.exports = { getStats };

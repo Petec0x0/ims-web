@@ -4,8 +4,7 @@ const productSchema = new mongoose.Schema(
     {
         referenceId: {
             type: String,
-            required: true,
-            unique: true
+            required: true
         },
 
         productName: {
@@ -64,12 +63,22 @@ const productSchema = new mongoose.Schema(
         organizationId: {
             type: mongoose.Schema.Types.ObjectId,
             ref: 'Organization'
+        },
+
+        // The store this stock belongs to
+        departmentId: {
+            type: mongoose.Schema.Types.ObjectId,
+            ref: 'Department'
         }
     },
     {
         timestamps: true
     }
 );
+
+// A barcode only has to be unique inside one store: the same item
+// can be stocked by several departments of the same organization.
+productSchema.index({ organizationId: 1, departmentId: 1, referenceId: 1 }, { unique: true });
 
 const Product = mongoose.model('Product', productSchema);
 module.exports = Product;

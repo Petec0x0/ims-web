@@ -24,3 +24,14 @@ client/yarn-error.log*
 
 server/node_modules
 server/.env
+
+# portable bundle for store computers (not source code)
+/node/
+/mongodb/
+/db_data/
+/logs/
+/server/client/
+*.exe
+
+# secrets: create these locally (see README)
+secrets/*.txt

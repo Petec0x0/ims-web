@@ -1,41 +1,39 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import ProgressBar from 'components/ProgressBar';
+import Alert from 'components/Alert';
+import { SelectDepartmentNotice } from 'components/Guards';
+import { useSession } from 'context/SessionContext';
 
 const Cart = () => {
     const baseUrl = `${window.location.origin}`;
     let navigate = useNavigate();
+    const { money, isAdmin, departmentId } = useSession();
     const [queryItems, setQueryItems] = useState([]);
     const [queryString, setQueryString] = useState('');
+    const [notice, setNotice] = useState(null);
+    const searchRef = useRef(null);
+    const latestQuery = useRef('');
 
     const handleSearchItem = (e) => {
         const query = e.target.value;
-        setQueryString(e.target.value);
+        setQueryString(query);
+        latestQuery.current = query;
         // exit function if query is empty
-        if (!query) {
-            // empty query items list
+        if (!query.trim()) {
             setQueryItems([]);
             return false;
         }
 
         // send a get request to the server to fetch products
         (async () => {
-            const rawResponse = await fetch(`/api/products/search?query=${query}`, {
-                method: 'GET',
-            });
+            const rawResponse = await fetch(`/api/products/search?query=${encodeURIComponent(query)}`);
             const content = await rawResponse.json();
-            const status = rawResponse.status;
-            // Redirect the user to login page if status == 401
-            if (status === 401) {
-                // redirect to login page
-                navigate("/login");
-                return false;
-            }
-            // check if there is an error in the response
+            // ignore answers to older keystrokes
+            if (latestQuery.current !== query) return;
             if (content.error) {
-                alert(content.message);
+                setNotice({ color: 'red', text: content.message });
             } else {
-                // update products
                 setQueryItems([...content.data]);
             }
         })();
@@ -43,43 +41,53 @@ const Cart = () => {
 
     const [cartItems, setCartItems] = useState({});
 
+    const clampCount = (value, stock) => {
+        const n = Math.floor(Number(value));
+        if (!Number.isFinite(n) || n < 1) return 1;
+        return Math.min(n, Math.max(stock, 1));
+    };
+
     const handleAddToCart = (item) => {
         // empty query items list
         setQueryItems([]);
         setQueryString('');
-        // add quantity 1 to any selected item
-        item.count = 1;
-        setCartItems({
-            ...cartItems,
-            [item._id]: item
+        latestQuery.current = '';
+        setCartItems((current) => {
+            const existing = current[item._id];
+            // scanning/selecting the same item again adds one more
+            const count = existing ? clampCount(Number(existing.count) + 1, item.quantity) : 1;
+            if (existing && Number(existing.count) >= item.quantity) {
+                setNotice({ color: 'red', text: `Only ${item.quantity} "${item.productName}" in stock` });
+            }
+            return { ...current, [item._id]: { ...item, count } };
         });
+        if (searchRef.current) searchRef.current.focus();
     }
 
     const cartTotalAmount = Object.values(cartItems).reduce((prev, item) => (
-        prev + (item.sellingPrice * item.count)
+        prev + (item.sellingPrice * (Number(item.count) || 0))
     ), 0);
 
     const handleItemCountChange = (event, _id) => {
+        // allow an empty box while typing; fixed on blur
+        const raw = event.target.value;
         setCartItems({
             ...cartItems,
             [_id]: {
                 ...cartItems[_id],
-                count: event.target.value
+                count: raw === '' ? '' : clampCount(raw, cartItems[_id].quantity)
             }
         });
     }
 
     const handleLeaveCountChange = (event, _id) => {
-        // if count is less than 1 update it to 1
-        if (!(event.target.value) || (event.target.value < 1)) {
-            setCartItems({
-                ...cartItems,
-                [_id]: {
-                    ...cartItems[_id],
-                    count: 1
-                }
-            });
-        }
+        setCartItems({
+            ...cartItems,
+            [_id]: {
+                ...cartItems[_id],
+                count: clampCount(event.target.value, cartItems[_id].quantity)
+            }
+        });
     }
 
     const handleRemoveFromCart = (_id) => {
@@ -89,143 +97,135 @@ const Cart = () => {
     }
 
     // for storing customers paid amount
-    const [paidAmount, setPaidAmount] = useState(0);
+    const [paidAmount, setPaidAmount] = useState('');
     const handlePaidAmount = (e) => {
-        // get the paid amount from input Onchange
         setPaidAmount(e.target.value);
     }
+    const paid = Number(paidAmount) || 0;
 
     // for monitoring when a http request is sent
     const [submitted, setSubmitted] = useState(false);
 
-
     const handleSaveOrder = (e) => {
         e.preventDefault();
         // make sure cartItems is not empty before continuing
-        if (!Object.values(cartItems).length) {
-            // exit function
+        if (!Object.values(cartItems).length || submitted) {
+            return false;
+        }
+        if (paidAmount !== '' && paid < cartTotalAmount && !window.confirm('The amount paid is less than the total. Save anyway?')) {
             return false;
         }
 
-        // prepare the post data
-        // "products"
-        const sales = Object.values(cartItems).map(item => {
-            return {
-                referenceId: `SA${(new Date()).getTime().toString()}`,
-                productId: item._id,
-                quantity: (item.count > 0) ? item.count : 1,
-                subTotal: (item.sellingPrice * item.count),
-            }
-        });
+        // Prices and totals are calculated by the server
+        const sales = Object.values(cartItems).map(item => ({
+            productId: item._id,
+            quantity: clampCount(item.count, item.quantity),
+        }));
+
+        // open the receipt window now (inside the click) so popup blockers allow it
+        const receiptWindow = window.open('', '', 'left=0,top=0,width=420,height=800,toolbar=0,scrollbars=1,status=0');
 
         setSubmitted(true);
-        // send a post request to the server
         (async () => {
-            const rawResponse = await fetch('/api/sales', {
-                method: 'POST',
-                headers: {
-                    'Accept': 'application/json',
-                    'Content-Type': 'application/json'
-                },
-                body: JSON.stringify(
-                    {
-                        referenceId: `ORD${(new Date()).getTime().toString()}`,
-                        customerId: null,
-                        grandTotal: cartTotalAmount,
-                        sales: sales
-                    }
-                )
-            });
-            const content = await rawResponse.json();
-            // stop the progress bar
-            setSubmitted(false);
-            // check if there is an error in the response
-            if (content.error) {
-                alert(content.message);
-            } else {
-                const WinPrint = window.open(`${baseUrl}/invoice/${content.data.referenceId}`, '', 'left=0,top=0,width=800,height=900,toolbar=0,scrollbars=0,status=0');
-                WinPrint.data = cartItems;
-                // send reciept-No./Order-reference
-                WinPrint.referenceId = content.data.referenceId;
-                // send customers paid amount too
-                WinPrint.paidAmount = paidAmount;
-                setCartItems({});
+            let content;
+            try {
+                const rawResponse = await fetch('/api/sales', {
+                    method: 'POST',
+                    headers: {
+                        'Accept': 'application/json',
+                        'Content-Type': 'application/json'
+                    },
+                    body: JSON.stringify({ sales, amountPaid: paidAmount === '' ? cartTotalAmount : paid })
+                });
+                content = await rawResponse.json();
+            } catch (err) {
+                content = { error: true, message: 'Could not reach the server. The sale was not saved.' };
             }
+            setSubmitted(false);
+            if (content.error) {
+                if (receiptWindow) receiptWindow.close();
+                setNotice({ color: 'red', text: content.message });
+                return;
+            }
+            const receiptUrl = `${baseUrl}/invoice/${encodeURIComponent(content.data.referenceId)}?print=1`;
+            if (receiptWindow) {
+                receiptWindow.location.href = receiptUrl;
+            } else {
+                navigate(`/invoice/${encodeURIComponent(content.data.referenceId)}?print=1`);
+            }
+            setNotice({ color: 'green', text: `Sale ${content.data.referenceId} saved (${money(content.data.grandTotal)}).` });
+            setCartItems({});
+            setPaidAmount('');
         })();
     }
-
-    useEffect(() => {
-        const handleBarcodeInput = (event) => {
-            if (event.key === 'Enter') {
-                // Barcode scanning is complete, process the barcode
-                handleBarcodeScanned(queryString);
-            }
-        };
-
-        window.addEventListener('keydown', handleBarcodeInput);
-
-        return () => {
-            window.removeEventListener('keydown', handleBarcodeInput);
-        };
-        // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [queryString]);
-
-    const isEmpty = (obj) => {
-        for (var prop in obj) {
-            if (Object.prototype.hasOwnProperty.call(obj, prop)) {
-                return false;
-            }
-        }
-        return true
-    }
-
 
     const handleBarcodeScanned = async (scannedBarcode) => {
-        // send a get request to the server to find product
-        (async () => {
-            const rawResponse = await fetch(`/api/products/find?referenceId=${scannedBarcode}`, {
-                method: 'GET',
-            });
-            const content = await rawResponse.json();
-            const status = rawResponse.status;
-            // Redirect the user to login page if status == 401
-            if (status === 401) {
-                // redirect to login page
-                navigate("/login");
-                return false;
-            }
-            // check if there is an error in the response
-            if (content.error) {
-                alert(content.message);
+        const code = scannedBarcode.trim();
+        if (!code) return;
+        const rawResponse = await fetch(`/api/products/find?referenceId=${encodeURIComponent(code)}`);
+        const content = await rawResponse.json();
+        if (content.error) {
+            setNotice({ color: 'red', text: content.message });
+        } else if (content.data) {
+            if (content.data.quantity < 1) {
+                setNotice({ color: 'red', text: `"${content.data.productName}" is out of stock` });
+                setQueryString('');
+                setQueryItems([]);
             } else {
-                // check if object is empty
-                if (!isEmpty(content.data)) {
-                    // update cart
-                    handleAddToCart(content.data);
-                }
+                handleAddToCart(content.data);
             }
-        })();
+        } else if (queryItems.length === 1) {
+            // typed a name and pressed Enter with a single match
+            handleAddToCart(queryItems[0]);
+        } else if (queryItems.length === 0) {
+            setNotice({ color: 'red', text: `No product found for "${code}"` });
+        }
     };
+
+    // Barcode scanners type the code and press Enter in the search box
+    const handleSearchKeyDown = (e) => {
+        if (e.key === 'Enter') {
+            e.preventDefault();
+            handleBarcodeScanned(queryString);
+        }
+    };
+
+    useEffect(() => {
+        if (searchRef.current) searchRef.current.focus();
+    }, []);
+
+    if (isAdmin && departmentId === 'all') {
+        return <SelectDepartmentNotice action="sell from that store" />;
+    }
 
     return (
         <div className="px-4 py-1">
 
             <div className="bg-gray-50 py-1 flex flex-col items-center justify-center overflow-hidden">
                 <input
+                    ref={searchRef}
                     onChange={handleSearchItem}
+                    onKeyDown={handleSearchKeyDown}
                     value={queryString}
-                    type="search" placeholder="Search Here..."
+                    aria-label="Search product or scan barcode"
+                    type="search" placeholder="Search a product or scan a barcode..."
                     className="py-3 px-4 w-full rounded shadow font-thin focus:outline-none focus:shadow-lg focus:shadow-slate-200 duration-100 shadow-gray-100 lg:w-1/2" />
 
-                <ul className="w-1/2">
+                {notice && (
+                    <div className="w-full lg:w-1/2 mt-2" onClick={() => setNotice(null)}>
+                        <Alert errorMsg={notice.text} color={notice.color} />
+                    </div>
+                )}
+                <ul className="w-full lg:w-1/2">
                     {
                         // map through returned searched items
                         queryItems.map((item, index) => {
                             return (
                                 <li key={index}
                                     onClick={() => handleAddToCart(item)}
-                                    className="cursor-pointer w-full text-gray-700 p-4 mt-2 bg-white">
-                                    {item.productName}
+                                    className="cursor-pointer w-full text-gray-700 p-4 mt-2 bg-white hover:bg-teal-50 flex justify-between">
+                                    <span>{item.productName}</span>
+                                    <span className="text-sm text-gray-500">{money(item.sellingPrice)} · {item.quantity} in stock</span>
                                 </li>
                             )
                         })
@@ -261,15 +261,15 @@ const Cart = () => {
                                                 <div className="flex flex-col">
                                                     <span className="text-xs font-light lg:hidden">Unit Price</span>
                                                     <div className="flex gap-2 items-center">
-                                                        <span className="font-bold text-primary">₦{item.sellingPrice}</span>
-                                                        <small className="text-xs text-primary line-through">₦{item.mainPrice}</small>
+                                                        <span className="font-bold text-primary">{money(item.sellingPrice)}</span>
+                                                        <small className="text-xs text-gray-500">{item.quantity} in stock</small>
                                                     </div>
                                                 </div>
                                             </div>
                                             <div className="content">
                                                 <div className="flex flex-col">
                                                     <span className="text-xs font-light">Subtotal</span>
-                                                    <span className="font-bold text-primary">₦{item.sellingPrice * item.count}</span>
+                                                    <span className="font-bold text-primary">{money(item.sellingPrice * (Number(item.count) || 0))}</span>
                                                 </div>
                                             </div>
                                         </div>
@@ -284,6 +284,7 @@ const Cart = () => {
                                                             className="quantity-value input-number w-12 text-center text-lg p-1 bg-transparent text-gray-400 border-none focus:ring-0 focus:border-none"
                                                             type="number"
                                                             min="1"
+                                                            max={item.quantity}
                                                             value={item.count} />
                                                     </div>
                                                 </div>
@@ -330,7 +331,8 @@ const Cart = () => {
                                                     <span className="font-bold clamp-2 break-all" >{item.productName}</span>
                                                 </td>
                                                 <td className="p-2">
-                                                    <span className="font-bold text-primary">₦{item.sellingPrice}</span>
+                                                    <span className="font-bold text-primary">{money(item.sellingPrice)}</span>
+                                                    <span className="block text-xs text-gray-500">{item.quantity} in stock</span>
                                                 </td>
                                                 <td className="p-2">
                                                     <div className="quantity inline-flex bg-white rounded-lg shadow">
@@ -340,11 +342,12 @@ const Cart = () => {
                                                             className="quantity-value input-number w-12 text-center text-lg p-1 bg-transparent text-gray-400 border-none focus:ring-0 focus:border-none"
                                                             type="number"
                                                             min="1"
+                                                            max={item.quantity}
                                                             value={item.count} />
                                                     </div>
                                                 </td>
                                                 <td className="p-2">
-                                                    <span className="font-bold text-primary">₦{item.sellingPrice * item.count}</span>
+                                                    <span className="font-bold text-primary">{money(item.sellingPrice * (Number(item.count) || 0))}</span>
                                                 </td>
                                                 <td className="p-2">
                                                     <div onClick={() => handleRemoveFromCart(item._id)} className="tippy tippy-remove btn-delete text-slate-400 hover:text-primary transition-all-300">
@@ -368,30 +371,29 @@ const Cart = () => {
                         <div className="py-4">
                             <div className="flex justify-between my-2">
                                 <span>Subtotal:</span>
-                                <span>₦{cartTotalAmount}</span>
-                            </div>
-                            <div className="flex justify-between my-2">
-                                <span>Vat:</span>
-                                <span>₦0.00</span>
-                            </div>
-                            <div className="flex justify-between my-2">
-                                <span>Discount:</span>
-                                <span>₦0.00</span>
+                                <span>{money(cartTotalAmount)}</span>
                             </div>
                         </div>
                         <div className="uppercase flex justify-between font-bold text-xl py-4 border-t-2 border-gray-200">
                             <span>Total:</span>
-                            <span>₦{cartTotalAmount}</span>
+                            <span>{money(cartTotalAmount)}</span>
                         </div>
-                        <input onChange={handlePaidAmount} placeholder="Customer Paid Amount" type="text" id="payAmount" name="payAmount" className="appearance-none block w-full bg-grey-lighter text-grey-darker border border-grey-lighter rounded-lg h-10 px-4 my-4" />
+                        <label htmlFor="payAmount" className="text-sm text-gray-600">Amount paid by customer</label>
+                        <input onChange={handlePaidAmount} value={paidAmount} placeholder={`${cartTotalAmount}`} type="number" min="0" step="any" inputMode="decimal" id="payAmount" name="payAmount" className="appearance-none block w-full border border-gray-300 rounded-lg h-10 px-4 mb-2" />
+                        {paidAmount !== '' && (
+                            <div className={`flex justify-between my-2 font-semibold ${paid < cartTotalAmount ? 'text-red-600' : 'text-green-700'}`}>
+                                <span>{paid < cartTotalAmount ? 'Still owed:' : 'Change:'}</span>
+                                <span>{money(Math.abs(paid - cartTotalAmount))}</span>
+                            </div>
+                        )}
                         {
                             // show the progress bar if data is submited and being processed
                             (submitted) ? (
                                 <ProgressBar />
                             ) : ""
                         }
-                        <button onClick={handleSaveOrder} className="btn-view-shopping-cart btn-effect flex justify-center items-center w-full p-2 bg-primary rounded-lg transition-all-300">
-                            <span className="font-bold uppercase text-white">Save & View</span>
+                        <button onClick={handleSaveOrder} disabled={submitted || !Object.values(cartItems).length} className="btn-view-shopping-cart btn-effect flex justify-center items-center w-full p-2 bg-primary disabled:opacity-50 rounded-lg transition-all-300 mt-2">
+                            <span className="font-bold uppercase text-white">Save & print receipt</span>
                         </button>
                     </div>
                 </div>

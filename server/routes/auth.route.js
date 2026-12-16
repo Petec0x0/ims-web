@@ -1,13 +1,13 @@
 const express = require('express');
 const router = express.Router();
-const  authController = require('../controllers/authController');
+const authController = require('../controllers/authController');
 const verifyUser = require('../middlewares/verifyUser');
+const { loginLimiter } = require('../middlewares/loginLimiter');
 
-// Add "verifyUser" middleware to '/user' endpoint to authenticate it
-router.get('/users', verifyUser, authController.getUsers);
 router.post('/onboard', authController.onboard);
-// Add "verifyUser" middleware to 'add-user' endpoint to authenticate it
-router.post('/add-user', verifyUser, authController.addUser);
-router.post('/login', authController.login);
+router.post('/login', loginLimiter, authController.login);
+router.post('/logout', authController.logout);
+router.get('/me', verifyUser, authController.me);
+router.post('/change-password', verifyUser, authController.changePassword);
 
 module.exports = router;

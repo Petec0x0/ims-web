@@ -1,6 +1,5 @@
 import React, { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import Cookies from "js-cookie";
 import Alert from 'components/Alert';
 import ProgressBar from 'components/ProgressBar';
 
@@ -12,6 +11,7 @@ const Login = () => {
   let search = window.location.search;
   let params = new URLSearchParams(search);
   let signupSuccess = params.get('signupSuccess');
+  let sessionExpired = params.get('expired');
 
   // States for the login
   const [email, setEmail] = useState('');
@@ -45,6 +45,8 @@ const Login = () => {
       setError(false);
       // send a post request to the server
       (async () => {
+        let content;
+        try {
         const rawResponse = await fetch('/api/auth/login', {
           method: 'POST',
           headers: {
@@ -53,7 +55,10 @@ const Login = () => {
           },
           body: JSON.stringify({ email: email, password: password })
         });
-        const content = await rawResponse.json();
+        content = await rawResponse.json();
+        } catch (err) {
+          content = { error: true, message: 'Could not reach the server. Make sure IMS is running.' };
+        }
         // stop the progress bar
         setSubmitted(false);
         // check if there is an error in the response
@@ -61,10 +66,8 @@ const Login = () => {
           setErroMsg(content.message);
           setError(true);
         } else {
-          // get organizations name
-          Cookies.set('organizationName', content.data.organizationName);
-          // redirect to login page
-          navigate("/dashboard/overview");
+          // the dashboard sends each user to the first page they are allowed to use
+          navigate("/dashboard");
         }
       })();
     }
@@ -95,15 +98,22 @@ const Login = () => {
                 </div>
               ) : ""
             }
+            {
+              (sessionExpired && !signupSuccess) ? (
+                <div className="pt-2">
+                  <Alert errorMsg='Your session has ended. Please log in again.' color="red" />
+                </div>
+              ) : ""
+            }
 
-            <div className="divide-y divide-gray-200">
+            <form onSubmit={handleSubmit} className="divide-y divide-gray-200">
               <div className="py-8 text-base leading-6 space-y-4 text-gray-700 sm:text-lg sm:leading-7">
                 <div className="relative">
-                  <input onChange={handleEmail} value={email} autoComplete="off" id="email" name="email" type="text" className="peer placeholder-transparent h-10 w-full border-b-2 border-gray-300 text-gray-900 focus:outline-none focus:borer-rose-600" placeholder="Email address" />
+                  <input onChange={handleEmail} value={email} autoComplete="username" id="email" name="email" type="email" className="peer placeholder-transparent h-10 w-full border-b-2 border-gray-300 text-gray-900 focus:outline-none focus:borer-rose-600" placeholder="Email address" />
                   <label htmlFor="email" className="absolute left-0 -top-3.5 text-gray-600 text-sm peer-placeholder-shown:text-base peer-placeholder-shown:text-gray-440 peer-placeholder-shown:top-2 transition-all peer-focus:-top-3.5 peer-focus:text-gray-600 peer-focus:text-sm">Email Address</label>
                 </div>
                 <div className="relative">
-                  <input onChange={handlePassword} value={password}  autoComplete="off" id="password" name="password" type="password" className="peer placeholder-transparent h-10 w-full border-b-2 border-gray-300 text-gray-900 focus:outline-none focus:borer-rose-600" placeholder="Password" />
+                  <input onChange={handlePassword} value={password} autoComplete="current-password" id="password" name="password" type="password" className="peer placeholder-transparent h-10 w-full border-b-2 border-gray-300 text-gray-900 focus:outline-none focus:borer-rose-600" placeholder="Password" />
                   <label htmlFor="password" className="absolute left-0 -top-3.5 text-gray-600 text-sm peer-placeholder-shown:text-base peer-placeholder-shown:text-gray-440 peer-placeholder-shown:top-2 transition-all peer-focus:-top-3.5 peer-focus:text-gray-600 peer-focus:text-sm">Password</label>
                 </div>
                 {
@@ -121,12 +131,13 @@ const Login = () => {
                 }
 
                 <div className="relative">
-                  <button onClick={handleSubmit} className="bg-teal-500 text-white rounded-md px-2 py-1">Submit</button>
+                  <button type="submit" disabled={submitted} className="bg-teal-500 hover:bg-teal-600 disabled:opacity-60 text-white rounded-md px-4 py-2">Log in</button>
                 </div>
               </div>
-            </div>
+            </form>
             <div className="text-center">
-              <p>New user? <Link className="text-blue-700" to="/onboard">Onboard yourself</Link></p>
+              <p>Setting up a new business? <Link className="text-blue-700" to="/onboard">Create an organization</Link></p>
+              <p className="text-sm text-gray-500 mt-2">Staff: ask your administrator for an account.</p>
             </div>
           </div>
         </div>

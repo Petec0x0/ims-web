@@ -1,172 +1,129 @@
-const { User, Organization } = require('../models');
 const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
+const { User, Organization, Department } = require('../models');
+const { FEATURES } = require('../config/features');
+const { isAdmin } = require('../middlewares/access');
+const { recordFailure, clearFailures } = require('../middlewares/loginLimiter');
+const { asyncHandler, HttpError, isEmail, MIN_PASSWORD_LENGTH } = require('../utils/helpers');
+const config = require('../config/env');
 
-const onboard = async (req, res, next) => {
-    /**
-     * This controller create a new organization 
-     * and adds an admin user to the organization
-     */
-    try {
-        const hashedPassword = await bcrypt.hash(req.body.password, 10);
-        const email = req.body.email.trim().toLowerCase();
+const setSessionCookie = (req, res, user) => {
+    const token = jwt.sign({ sub: user._id.toString() }, process.env.JWT_SECRET, {
+        expiresIn: `${config.SESSION_HOURS}h`
+    });
+    res.cookie('token', token, {
+        httpOnly: true,
+        sameSite: 'lax',
+        secure: config.COOKIE_SECURE || req.secure,
+        maxAge: config.SESSION_HOURS * 60 * 60 * 1000
+    });
+};
 
-        // make sure the user does not exist already
-        const user = await User.findOne({ email: email });
-        // check if user exists
-        if (user) {
-            return res.json({
-                message: 'Email address already in use',
-                error: true
-            })
-        }
+/** Everything the client needs to know about the logged-in user. */
+const buildSession = async (user) => {
+    const admin = isAdmin(user);
+    const organization = await Organization.findById(user.organizationId);
+    const departments = admin
+        ? await Department.find({ organizationId: user.organizationId }).sort({ name: 1 })
+        : await Department.find({ _id: user.departmentId, organizationId: user.organizationId });
+    return {
+        user: {
+            _id: user._id,
+            username: user.username,
+            email: user.email,
+            role: admin ? 'admin' : 'staff',
+            departmentId: user.departmentId || null,
+            permissions: admin ? FEATURES : user.permissions,
+            isOwner: !!organization && organization.creatorEmail === user.email
+        },
+        organization,
+        departments
+    };
+};
 
-        const organization = await Organization.create({
-            organizationName: req.body.organizationName,
-            creatorEmail: email
-        });
+/**
+ * Creates a new organization, its first department and the admin user.
+ */
+const onboard = asyncHandler(async (req, res) => {
+    const { username, password, organizationName } = req.body;
+    const email = String(req.body.email || '').trim().toLowerCase();
 
-        // create a new user object
-        await User.create({
-            username: req.body.username,
-            email: email,
-            password: hashedPassword,
-            privilegeLevel: 1,
-            organizationId: organization._id
-        });
-
-        res.status(201).json({
-            message: 'Onboarded successflly',
-            error: false
-        })
-
-    } catch (err) {
-        console.log(err);
-        return res.json({
-            message: 'An error occured',
-            error: true
-        })
+    if (!username || !String(username).trim() || !organizationName || !String(organizationName).trim()) {
+        throw new HttpError(400, 'Please fill all the fields');
     }
-}
-
-const addUser = async (req, res, next) => {
-    /**
-     * This controller adds a new user to the organization 
-     * by the admin only
-     */
-    try {
-        // find the authenticated user
-        const user = res.locals.user;
-
-        const username = req.body.username;
-        const hashedPassword = await bcrypt.hash(req.body.password, 10);
-        const email = req.body.email.trim().toLowerCase();
-        const privilegeLevel = req.body.privilegeLevel;
-        const organizationId = user.organizationId;
-
-        // make sure the user does not exist already
-        const checkuser = await User.findOne({ email: email });
-        // check if user exists
-        if (checkuser) {
-            return res.json({
-                message: 'Email address already in use',
-                error: true
-            })
-        }
-
-        // create a new user object
-        await User.create({
-            username: username,
-            email: email,
-            password: hashedPassword,
-            privilegeLevel: privilegeLevel,
-            organizationId: organizationId
-        });
-
-        res.status(201).json({
-            message: 'User created successflly',
-            error: false
-        })
-
-    } catch (err) {
-        console.log(err);
-        return res.json({
-            message: 'An error occured',
-            error: true
-        })
+    if (!isEmail(email)) throw new HttpError(400, 'Please enter a valid email address');
+    if (!password || String(password).length < MIN_PASSWORD_LENGTH) {
+        throw new HttpError(400, `Password must be at least ${MIN_PASSWORD_LENGTH} characters`);
     }
-}
+    if (await User.exists({ email })) throw new HttpError(409, 'Email address already in use');
 
-const getUsers = async (req, res, next) => {
-    /**
-     * This controller returns all the users 
-     * in the users collection
-     */
-    try {
-        // find the authenticated user
-        const user = res.locals.user;
-        // get brands
-        let users = await User.find({ organizationId: user.organizationId });
-        res.json({
-            data: users,
-            error: false
-        })
+    const organization = await Organization.create({
+        organizationName: String(organizationName).trim(),
+        creatorEmail: email
+    });
+    const department = await Department.create({
+        name: 'Main Store',
+        organizationId: organization._id
+    });
+    await User.create({
+        username: String(username).trim(),
+        email,
+        password: await bcrypt.hash(String(password), 10),
+        role: 'admin',
+        privilegeLevel: 1,
+        departmentId: department._id,
+        organizationId: organization._id
+    });
 
-    } catch (err) {
-        console.log(err);
-        return res.json({
-            message: 'An error occured',
-            error: true
-        })
+    res.status(201).json({ message: 'Onboarded successfully', error: false });
+});
+
+const login = asyncHandler(async (req, res) => {
+    const email = String(req.body.email || '').trim().toLowerCase();
+    const password = String(req.body.password || '');
+
+    const user = await User.findOne({ email });
+    const matched = user ? await bcrypt.compare(password, user.password) : false;
+    if (!user || !matched) {
+        recordFailure(req);
+        throw new HttpError(401, 'Invalid email or password');
     }
-}
-
-
-const login = async (req, res, next) => {
-    try {
-        const email = req.body.email.trim().toLowerCase();
-        const password = req.body.password;
-
-        // find user
-        const user = await User.findOne({ email: email });
-        // check if user exists
-        if (!user) {
-            return res.status(401).json({
-                message: 'Authentication error: invalid username/password',
-                error: true
-            })
-        }
-        // check if user password is correct
-        const matched = await bcrypt.compare(password, user.password);
-        if (!matched) {
-            return res.status(401).json({
-                message: 'Authentication error: invalid username/password',
-                error: true
-            })
-        }
-        // return JWT
-        const token = jwt.sign({ email: user.email }, process.env.JWT_SECRET, { expiresIn: '1h' });
-        // send the token through cookie in the response
-        res.cookie('token', token, { httpOnly: true });
-
-        // get uuser's organization
-        const { organizationName } = await Organization.findOne({ creatorEmail: email });
-
-        res.json({
-            message: 'User loggedin successflly',
-            error: false,
-            token: token,
-            data: {organizationName}
-        })
-
-    } catch (err) {
-        console.log(err);
-        return res.json({
-            message: 'An error occured',
-            error: true
-        })
+    if (user.active === false) {
+        throw new HttpError(403, 'Your account has been disabled. Ask your administrator.');
     }
+    clearFailures(req);
+    setSessionCookie(req, res, user);
 
-}
+    res.json({
+        message: 'Logged in successfully',
+        error: false,
+        data: await buildSession(user)
+    });
+});
 
-module.exports = { onboard, addUser, getUsers, login }
+const logout = (req, res) => {
+    res.clearCookie('token');
+    res.json({ message: 'Logged out', error: false });
+};
+
+/** Current session: user, permissions, organization and visible departments. */
+const me = asyncHandler(async (req, res) => {
+    res.json({ data: await buildSession(res.locals.user), error: false });
+});
+
+/** Any logged-in user can change their own password. */
+const changePassword = asyncHandler(async (req, res) => {
+    const user = res.locals.user;
+    const { currentPassword, newPassword } = req.body;
+    if (!(await bcrypt.compare(String(currentPassword || ''), user.password))) {
+        throw new HttpError(400, 'Current password is incorrect');
+    }
+    if (!newPassword || String(newPassword).length < MIN_PASSWORD_LENGTH) {
+        throw new HttpError(400, `Password must be at least ${MIN_PASSWORD_LENGTH} characters`);
+    }
+    user.password = await bcrypt.hash(String(newPassword), 10);
+    await user.save();
+    res.json({ message: 'Password changed', error: false });
+});
+
+module.exports = { onboard, login, logout, me, changePassword };

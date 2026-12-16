@@ -1,9 +1,11 @@
 import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { useSession } from 'context/SessionContext';
 
 
 const Stats = () => {
     let navigate = useNavigate();
+    const { money } = useSession();
 
     const [stats, setStats] = useState({
         totalProduct: 0,
@@ -11,10 +13,6 @@ const Stats = () => {
         outOfStockProduct: 0,
         saleThisMonth: 0
     });
-
-    const numberWithCommas = (x) => {
-        return x.toString().replace(/\B(?=(\d{3})+(?!\d))/g, ",");
-    }
 
     useEffect(() => {
         // send a get request to the server to fetch products
@@ -47,7 +45,7 @@ const Stats = () => {
                 <div className="flex items-center justify-evenly p-6 bg-white w-64 rounded-xl mx-4 mt-2 shadow-lg md:mx-2">
                     <div>
                         <span className="text-sm font-semibold text-gray-400">Total Sales (This Month)</span>
-                        <h1 className="text-2xl font-bold">₦{numberWithCommas(stats.saleThisMonth)}</h1>
+                        <h1 className="text-2xl font-bold">{money(stats.saleThisMonth)}</h1>
                     </div>
                     <div>
                         <svg xmlns="http://www.w3.org/2000/svg" className="h-8 w-8 text-teal-600" viewBox="0 0 20 20" fill="currentColor">

@@ -9,7 +9,7 @@ const orderSchema = new mongoose.Schema(
 
         orderDate: {
             type: Date,
-            default: () => Date.now() + 1 * 24 * 60 * 60 * 1000
+            default: Date.now
         },
 
         salesPersonId: {
@@ -25,6 +25,23 @@ const orderSchema = new mongoose.Schema(
 
         grandTotal: {
             type: Number
+        },
+
+        amountPaid: {
+            type: Number,
+            default: 0
+        },
+
+        organizationId: {
+            type: mongoose.Schema.Types.ObjectId,
+            ref: 'Organization',
+            index: true
+        },
+
+        departmentId: {
+            type: mongoose.Schema.Types.ObjectId,
+            ref: 'Department',
+            index: true
         },
 
         sales: [{

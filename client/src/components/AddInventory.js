@@ -6,9 +6,12 @@ import product_placeholder from 'images/product-placeholder.svg';
 import BrandSelectInput from './BrandSelectInput';
 import CategorySelectInput from './CategorySelectInput';
 import SuppliersSelectInput from './SuppliersSelectInput';
+import { SelectDepartmentNotice } from './Guards';
+import { useSession } from 'context/SessionContext';
 
 const AddInventory = () => {
     const navigate = useNavigate();
+    const { isAdmin, departmentId, activeDepartment } = useSession();
     const refreshPage = () => {
         navigate(0);
     }
@@ -32,6 +35,18 @@ const AddInventory = () => {
      */
     const handleSelectImage = (e) => {
         let imageFile = e.target.files[0];
+        if (!imageFile) return;
+        if (!imageFile.type.startsWith('image/')) {
+            setErroMsg('Please choose an image file (JPG, PNG, WEBP or GIF)');
+            setError(true);
+            return;
+        }
+        if (imageFile.size > 5 * 1024 * 1024) {
+            setErroMsg('Image is too large (max 5 MB)');
+            setError(true);
+            return;
+        }
+        setError(false);
         setSelectedImage(URL.createObjectURL(imageFile));
         setThumbnailFile(imageFile);
     }
@@ -56,8 +71,8 @@ const AddInventory = () => {
             setError(false);
             setSubmitted(true);
             const formData = new FormData();
-            // append captured image to the form data
-            formData.append('thumbnail', thumbnailFile);
+            // append the image only if the user picked one (the server uses a placeholder otherwise)
+            if (thumbnailFile instanceof File) formData.append('thumbnail', thumbnailFile);
             // append the rest of the form input data
             Object.keys(formInputData).map((key, index) => {
                 return formData.append(key, formInputData[key]);
@@ -83,8 +98,13 @@ const AddInventory = () => {
         }
     }
 
+    if (isAdmin && departmentId === 'all') {
+        return <SelectDepartmentNotice action="add stock to it" />;
+    }
+
     return (
         <>
+            {activeDepartment && <p className="text-sm text-gray-600 mb-2">Adding to <strong>{activeDepartment.name}</strong></p>}
             <div className="w-full space-y-8 p-10 bg-white rounded-xl shadow-lg z-10">
                 <div className="grid  gap-8 grid-cols-1">
                     <div className="flex flex-col ">
@@ -109,7 +129,7 @@ const AddInventory = () => {
                                     </div>
                                     <label className="cursor-pointer ">
                                         <span className="focus:outline-none text-white text-sm py-2 px-4 rounded-full bg-green-400 hover:bg-green-500 hover:shadow-lg">Browse</span>
-                                        <input onChange={handleSelectImage} type="file" className="hidden" multiple="multiple" accept="accept" />
+                                        <input onChange={handleSelectImage} type="file" className="hidden" accept="image/png,image/jpeg,image/webp,image/gif" />
                                     </label>
                                 </div>
                             </div>
@@ -127,17 +147,17 @@ const AddInventory = () => {
                                 </div>
                                 <div className="mb-3 space-y-2 w-full text-xs">
                                     <label className="font-semibold text-gray-600 py-2">Purchased Price <abbr title="required">*</abbr></label>
-                                    <input onChange={handleFormInput} placeholder="Purchased Price" className="appearance-none block w-full bg-grey-lighter text-grey-darker border border-grey-lighter rounded-lg h-10 px-4" required="required" type="text" name="purchasedPrice" />
+                                    <input onChange={handleFormInput} placeholder="Purchased Price" className="appearance-none block w-full bg-grey-lighter text-grey-darker border border-grey-lighter rounded-lg h-10 px-4" required="required" type="number" min="0" step="any" name="purchasedPrice" />
                                     <p className="text-red text-xs hidden">Please fill out this field.</p>
                                 </div>
                                 <div className="mb-3 space-y-2 w-full text-xs">
                                     <label className="font-semibold text-gray-600 py-2">Selling Price <abbr title="required">*</abbr></label>
-                                    <input onChange={handleFormInput} placeholder="Selling Price" className="appearance-none block w-full bg-grey-lighter text-grey-darker border border-grey-lighter rounded-lg h-10 px-4" required="required" type="text" name="sellingPrice" />
+                                    <input onChange={handleFormInput} placeholder="Selling Price" className="appearance-none block w-full bg-grey-lighter text-grey-darker border border-grey-lighter rounded-lg h-10 px-4" required="required" type="number" min="0" step="any" name="sellingPrice" />
                                     <p className="text-red text-xs hidden">Please fill out this field.</p>
                                 </div>
                                 <div className="mb-3 space-y-2 w-full text-xs">
                                     <label className="font-semibold text-gray-600 py-2">Quantity <abbr title="required">*</abbr></label>
-                                    <input onChange={handleFormInput} placeholder="Quantity" className="appearance-none block w-full bg-grey-lighter text-grey-darker border border-grey-lighter rounded-lg h-10 px-4" required="required" type="text" name="quantity" />
+                                    <input onChange={handleFormInput} placeholder="Quantity" className="appearance-none block w-full bg-grey-lighter text-grey-darker border border-grey-lighter rounded-lg h-10 px-4" required="required" type="number" min="0" step="any" name="quantity" />
                                     <p className="text-red text-xs hidden">Please fill out this field.</p>
                                 </div>
                             </div>
@@ -159,8 +179,8 @@ const AddInventory = () => {
                             {/* <p className="text-xs text-red-500 text-right my-3">Required fields are marked with an
                                 asterisk <abbr title="Required field">*</abbr></p> */}
                             <div className="mt-5 text-right md:space-x-3 md:block flex flex-col-reverse">
-                                <button className="mb-2 md:mb-0 bg-white px-5 py-2 text-sm shadow-sm font-medium tracking-wider border text-gray-600 rounded-full hover:shadow-lg hover:bg-gray-100"> Cancel </button>
-                                <button onClick={handleSubmit} className="mb-2 md:mb-0 bg-green-400 px-5 py-2 text-sm shadow-sm font-medium tracking-wider text-white rounded-full hover:shadow-lg hover:bg-green-500">Save</button>
+                                <button type="button" onClick={refreshPage} className="mb-2 md:mb-0 bg-white px-5 py-2 text-sm shadow-sm font-medium tracking-wider border text-gray-600 rounded-full hover:shadow-lg hover:bg-gray-100"> Cancel </button>
+                                <button type="button" disabled={submitted} onClick={handleSubmit} className="disabled:opacity-60 mb-2 md:mb-0 bg-green-400 px-5 py-2 text-sm shadow-sm font-medium tracking-wider text-white rounded-full hover:shadow-lg hover:bg-green-500">Save</button>
                             </div>
                         </div>
                     </div>

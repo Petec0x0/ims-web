@@ -47,11 +47,16 @@ const Onboard = () => {
     if (name === '' || email === '' || password === '' || organization === '') {
       setErroMsg("Please fill all the fields");
       setError(true);
+    } else if (password.length < 6) {
+      setErroMsg("Password must be at least 6 characters");
+      setError(true);
     } else {
       setSubmitted(true);
       setError(false);
       // send a post request to the server
       (async () => {
+        let content;
+        try {
         const rawResponse = await fetch('/api/auth/onboard', {
           method: 'POST',
           headers: {
@@ -67,7 +72,10 @@ const Onboard = () => {
             }
           )
         });
-        const content = await rawResponse.json();
+        content = await rawResponse.json();
+        } catch (err) {
+          content = { error: true, message: 'Could not reach the server. Make sure IMS is running.' };
+        }
         // stop the progress bar
         setSubmitted(false);
         // check if there is an error in the response
@@ -92,7 +100,7 @@ const Onboard = () => {
           <p className="text-white">Already have an account? <Link className="text-red-500" to="/login">Login</Link></p>
         </div>
         <div className="flex justify-start mt-5 md:justify-end w-full md:w-1/2">
-          <div className="bg-white shadow-md flex-auto max-w-sm p-10 pb-20">
+          <form onSubmit={handleSubmit} className="bg-white shadow-md flex-auto max-w-sm p-10">
             <div className="w-full">
               <div className="font-bold h-6 mt-3 text-gray-600 text-xs leading-8 uppercase"><span className="text-red-400 mr-1">*</span> Full Name</div>
               <div className="my-2 bg-white p-1 flex border border-gray-200 rounded">
@@ -102,13 +110,13 @@ const Onboard = () => {
             <div className="w-full">
               <div className="font-bold h-6 mt-3 text-gray-600 text-xs leading-8 uppercase"><span className="text-red-400 mr-1">*</span> Email</div>
               <div className="my-2 bg-white p-1 flex border border-gray-200 rounded">
-                <input onChange={handleEmail} value={email} placeholder="jhon@doe.com" className="p-1 px-2 appearance-none outline-none w-full text-gray-800" />
+                <input onChange={handleEmail} value={email} placeholder="jhon@doe.com" type="email" autoComplete="email" className="p-1 px-2 appearance-none outline-none w-full text-gray-800" />
               </div>
             </div>
             <div className="w-full">
               <div className="font-bold h-6 mt-3 text-gray-600 text-xs leading-8 uppercase"><span className="text-red-400 mr-1">*</span>Password</div>
               <div className="my-2 bg-white p-1 flex border border-gray-200 rounded">
-                <input onChange={handlePassword} value={password} placeholder="**********" type="password" className="p-1 px-2 appearance-none outline-none w-full text-gray-800" />
+                <input onChange={handlePassword} value={password} placeholder="At least 6 characters" type="password" autoComplete="new-password" className="p-1 px-2 appearance-none outline-none w-full text-gray-800" />
               </div>
             </div>
             <div className="w-full">
@@ -132,15 +140,12 @@ const Onboard = () => {
               ) : ""
             }
 
-            <div className="mt-6 relative">
-              <div className="shadow-md font-medium py-2 px-4 text-green-100
-                  cursor-pointer bg-teal-600 rounded text-lg tr-mt  absolute text-center w-full"
-                onClick={handleSubmit}
-              >
-                Submit
-              </div>
+            <div className="mt-6">
+              <button type="submit" disabled={submitted} className="shadow-md font-medium py-2 px-4 text-green-100 bg-teal-600 hover:bg-teal-700 disabled:opacity-60 rounded text-lg text-center w-full">
+                Create organization
+              </button>
             </div>
-          </div>
+          </form>
         </div>
       </div>
     </div>
